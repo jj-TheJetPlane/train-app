@@ -41,15 +41,26 @@ const DOW_NAMES = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', '
 // ---------- state ----------
 function defaultState() {
   return {
-    v: 1, cycle: 1, cycleStart: mondayOnOrAfter(todayIso()), weekOverride: null,
+    v: 1, programVersion: PROGRAM_VERSION, retired: [], cycle: 1, cycleStart: mondayOnOrAfter(todayIso()), weekOverride: null,
     settings: { deloadLoad: 0.9, deloadSets: 0.6, nextBasis: 'Wk 3', rpe: [7, 8, 9, 6] },
     program: JSON.parse(JSON.stringify(DEFAULT_PROGRAM)), logs: {}, history: [],
   };
 }
+// Apply a new default program to saved data. Keeps your edited loads on lifts that stay,
+// and remembers removed lifts so their logged history keeps its name.
+function migrate(s) {
+  if ((s.programVersion || 1) >= PROGRAM_VERSION) return s;
+  const saved = new Map(s.program.map((e) => [e.id, e]));
+  const kept = new Set(DEFAULT_PROGRAM.map((e) => e.id));
+  s.retired = (s.retired || []).concat(s.program.filter((e) => !kept.has(e.id)));
+  s.program = DEFAULT_PROGRAM.map((e) => (saved.has(e.id) ? { ...saved.get(e.id), slot: e.slot, cue: e.cue } : { ...e }));
+  s.programVersion = PROGRAM_VERSION;
+  return s;
+}
 function loadState() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) { const s = JSON.parse(raw); if (s && s.program && s.settings) return s; }
+    if (raw) { const s = JSON.parse(raw); if (s && s.program && s.settings) return migrate(s); }
   } catch (e) { /* fall through */ }
   return defaultState();
 }
@@ -58,7 +69,7 @@ const ui = { week: null, lastRoute: '', rest: null, guided: null, wake: null, ti
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save. Storage may be full or blocked.'); }
 }
-if (!localStorage.getItem(KEY)) save();
+save();
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
 // ---------- program math ----------
@@ -82,7 +93,7 @@ function restSecs(s) {
 }
 const firstNum = (s) => { const m = String(s).match(/\d+(\.\d+)?/); return m ? Number(m[0]) : ''; };
 const e1rm = (w, r) => (w > 0 && r > 0 ? w * (1 + r / 30) : 0);
-const exById = (id) => S.program.find((e) => e.id === id);
+const exById = (id) => S.program.find((e) => e.id === id) || (S.retired || []).find((e) => e.id === id);
 const exFor = (day) => S.program.filter((e) => e.day === day);
 
 // ---------- week / cycle ----------
@@ -352,7 +363,7 @@ function exCard(sess, wk, ex) {
     h('div', { class: 'grow' },
       h('div', { class: 'b' }, ex.name),
       h('div', { class: 'target' }, `${d.t.sets} x ${d.t.reps} @ ${fmtLoad(ex, load)}`),
-      h('div', { class: 'cue' }, `Rest ${ex.rest}${letter ? (ex.day === 3 && ex.slot[0] === '4' ? ' · circuit' : ' · superset') : ''}`),
+      h('div', { class: 'cue' }, `Rest ${ex.rest}${letter ? ' · superset' : ''}`),
       h('div', { class: 'cue' }, ex.cue))));
   const hdrUnit = ex.unit === 'BW' || (ex.unit === 'lb' && ex.start === 0 && ex.add <= 2.5 && /added/.test(ex.name)) ? '+lb' : ex.unit;
   card.append(h('div', { class: 'sethead' }, h('span', {}, 'Set'), h('span', {}, hdrUnit), h('span', {}, 'Reps'), h('span', {}, '')));
@@ -637,7 +648,7 @@ function viewProgress() {
     v.append(card);
   });
   v.append(h('h2', {}, `Planned loads, cycle ${S.cycle}`));
-  const rows = MAIN_LIFTS.map((m) => ({ m, ex: exById(m.id) })).filter((r) => r.ex);
+  const rows = MAIN_LIFTS.map((m) => ({ m, ex: S.program.find((e) => e.id === m.id) })).filter((r) => r.ex);
   const tbl = h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, h('th', {}, 'Lift'), [1, 2, 3, 4].map((w) => h('th', { class: w === 4 ? 'dl' : '' }, `Wk ${w}`)))),
     h('tbody', {}, rows.map((r) => h('tr', {}, h('td', {}, r.m.label), [1, 2, 3, 4].map((w) => h('td', { class: w === 4 ? 'dl' : '' }, trim(loadFor(r.ex, w))))))));
   v.append(h('div', { class: 'card' }, tbl));
@@ -751,7 +762,7 @@ function importJSON(e) {
       const s = JSON.parse(r.result);
       if (!s || !s.program || !s.settings || !s.logs) throw new Error('Not a Train backup file.');
       if (!confirm('Replace all data on this device with this backup?')) return;
-      S = s; save(); ui.week = null; toast('Backup restored.'); go('#/');
+      S = migrate(s); save(); ui.week = null; toast('Backup restored.'); go('#/');
     } catch (err) { toast(String(err.message || err)); }
   };
   r.readAsText(f);

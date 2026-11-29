@@ -1,28 +1,19 @@
 // Default program, mobility sessions, and schedule. Loads match the tracker spreadsheet.
+const PROGRAM_VERSION = 2;
 const DEFAULT_PROGRAM = [
-  { day: 1, slot: '1', name: 'Box jump (box height)', sets: 4, reps: '3', rest: '60-90 s', unit: 'in', start: 30, add: 2, round: 1, cue: 'Land soft and stick it. Step down, never jump down.' },
-  { day: 1, slot: '2', name: 'Back squat', sets: 4, reps: '5', rest: '2 min', unit: 'lb', start: 210, add: 10, round: 5, cue: 'Brace first, full depth. Stop 1-2 reps short of failure.' },
-  { day: 1, slot: '3A', name: 'Barbell bench press', sets: 3, reps: '6', rest: '45-60 s', unit: 'lb', start: 155, add: 5, round: 5, cue: 'Superset with 3B. Feet planted, shoulder blades pinched.' },
-  { day: 1, slot: '3B', name: 'Barbell row', sets: 3, reps: '8', rest: '90 s after pair', unit: 'lb', start: 155, add: 5, round: 5, cue: 'Flat back, pull to the lower ribs.' },
-  { day: 1, slot: '4A', name: 'Pallof press', sets: 3, reps: '10/side', rest: '30 s', unit: 'lb', start: 15, add: 2.5, round: 2.5, cue: 'Resist the twist. Pause 2 s at full extension.' },
-  { day: 1, slot: '4B', name: "Farmer's carry (per hand)", sets: 3, reps: '40 m', rest: '45 s', unit: 'lb', start: 50, add: 5, round: 5, cue: 'Tall posture, ribs down, short quick steps.' },
+  { id: 'd1-2', day: 1, slot: '1', name: 'Back squat', sets: 4, reps: '5', rest: '2 min', unit: 'lb', start: 210, add: 10, round: 5, cue: 'Brace first, full depth. Stop 1-2 reps short of failure.' },
+  { id: 'd1-3A', day: 1, slot: '2A', name: 'Barbell bench press', sets: 3, reps: '6', rest: '45-60 s', unit: 'lb', start: 155, add: 5, round: 5, cue: 'Superset with 2B. Feet planted, shoulder blades pinched.' },
+  { id: 'd1-dbrow', day: 1, slot: '2B', name: 'Dumbbell row (per DB)', sets: 3, reps: '8/side', rest: '90 s after pair', unit: 'lb', start: 55, add: 5, round: 5, cue: 'Flat back, pull toward the hip.' },
 
-  { day: 2, slot: '1', name: 'Med ball slam', sets: 3, reps: '5', rest: '60 s', unit: 'lb', start: 12, add: 0, round: 1, cue: 'Max intent. Move to a heavier ball when speed holds.' },
-  { day: 2, slot: '2', name: 'Trap bar deadlift', sets: 4, reps: '4', rest: '2 min', unit: 'lb', start: 300, add: 10, round: 5, cue: 'Push the floor away. Reset each rep.' },
-  { day: 2, slot: '3A', name: 'Overhead DB press (per DB)', sets: 3, reps: '8', rest: '45-60 s', unit: 'lb', start: 30, add: 2.5, round: 2.5, cue: 'Superset with 3B. Ribs down, glutes tight.' },
-  { day: 2, slot: '3B', name: 'Wide-grip pull-up (added weight)', sets: 3, reps: '6-10', rest: '90 s after pair', unit: 'lb', start: 0, add: 2.5, round: 2.5, cue: 'Chest to bar. Add load once you hit 3x10.' },
-  { day: 2, slot: '4A', name: 'Ab wheel (or dead bug)', sets: 3, reps: '8-10', rest: '30 s', unit: 'BW', start: 0, add: 0, round: 1, cue: 'Ribs down, glutes tight. Stop before your back arches.' },
-  { day: 2, slot: '4B', name: 'Suitcase carry (load per side)', sets: 3, reps: '30 m/side', rest: '45 s', unit: 'lb', start: 50, add: 5, round: 5, cue: 'Stay upright, do not lean toward the weight.' },
+  { id: 'd2-2', day: 2, slot: '1', name: 'Trap bar deadlift', sets: 4, reps: '4', rest: '2 min', unit: 'lb', start: 300, add: 10, round: 5, cue: 'Push the floor away. Reset each rep.' },
+  { id: 'd2-3A', day: 2, slot: '2A', name: 'Overhead DB press (per DB)', sets: 3, reps: '8', rest: '45-60 s', unit: 'lb', start: 30, add: 2.5, round: 2.5, cue: 'Superset with 2B. Ribs down, glutes tight.' },
+  { id: 'd2-3B', day: 2, slot: '2B', name: 'Wide-grip pull-up (added weight)', sets: 3, reps: '6-10', rest: '90 s after pair', unit: 'lb', start: 0, add: 2.5, round: 2.5, cue: 'Chest to bar. Add load once you hit 3x10.' },
 
-  { day: 3, slot: '1', name: 'Broad jump (log distance in note)', sets: 3, reps: '3', rest: '60-90 s', unit: 'BW', start: 0, add: 0, round: 1, cue: 'Swing arms, land balanced. Measure the best jump.' },
-  { day: 3, slot: '2A', name: 'Bulgarian split squat (per DB)', sets: 3, reps: '8/leg', rest: '45 s', unit: 'lb', start: 35, add: 5, round: 2.5, cue: 'Superset with 2B. Torso slightly forward, front heel down.' },
-  { day: 3, slot: '2B', name: 'Incline DB press (per DB)', sets: 3, reps: '8-10', rest: '60-75 s after pair', unit: 'lb', start: 55, add: 5, round: 2.5, cue: 'Control the lowering phase.' },
-  { day: 3, slot: '3A', name: 'Single-leg RDL (per DB)', sets: 3, reps: '8/leg', rest: '45 s', unit: 'lb', start: 30, add: 5, round: 2.5, cue: 'Superset with 3B. Hips square, soft knee.' },
-  { day: 3, slot: '3B', name: 'Chest-supported row', sets: 3, reps: '10', rest: '60-75 s after pair', unit: 'lb', start: 90, add: 5, round: 5, cue: 'Squeeze at the top for 1 s.' },
-  { day: 3, slot: '4A', name: 'Pallof press', sets: 2, reps: '10/side', rest: 'minimal', unit: 'lb', start: 15, add: 2.5, round: 2.5, cue: 'Core circuit: 2 rounds of 4A, 4B, 4C.' },
-  { day: 3, slot: '4B', name: 'Dead bug', sets: 2, reps: '8/side', rest: 'minimal', unit: 'BW', start: 0, add: 0, round: 1, cue: 'Low back stays flat on the floor.' },
-  { day: 3, slot: '4C', name: "Farmer's carry (per hand)", sets: 2, reps: '40 m', rest: 'minimal', unit: 'lb', start: 50, add: 5, round: 5, cue: 'Finish with a strong grip.' },
-].map(e => ({ id: `d${e.day}-${e.slot}`, ...e }));
+  { id: 'd3-2A', day: 3, slot: '1A', name: 'Bulgarian split squat (per DB)', sets: 3, reps: '8/leg', rest: '45 s', unit: 'lb', start: 35, add: 5, round: 2.5, cue: 'Superset with 1B. Torso slightly forward, front heel down.' },
+  { id: 'd3-2B', day: 3, slot: '1B', name: 'Incline DB press (per DB)', sets: 3, reps: '8-10', rest: '60-75 s after pair', unit: 'lb', start: 55, add: 5, round: 2.5, cue: 'Control the lowering phase.' },
+  { id: 'd3-3A', day: 3, slot: '2A', name: 'Single-leg RDL (per DB)', sets: 3, reps: '8/leg', rest: '45 s', unit: 'lb', start: 30, add: 5, round: 2.5, cue: 'Superset with 2B. Hips square, soft knee.' },
+  { id: 'd3-cablerow', day: 3, slot: '2B', name: 'Seated cable row', sets: 3, reps: '10', rest: '60-75 s after pair', unit: 'lb', start: 110, add: 5, round: 5, cue: 'Sit tall, squeeze at the finish for 1 s.' },
+];
 
 const WARMUP = [
   '3 min easy cardio + dynamic moves (leg swings, hip circles)',
@@ -79,11 +70,11 @@ for (const k of Object.keys(MOBILITY)) MOBILITY[k].items.forEach((it, i) => { it
 
 // dow: 1 = Monday ... 7 = Sunday
 const SESSIONS = [
-  { id: 'L1', type: 'lift', day: 1, name: 'Day 1', title: 'Squat + Horizontal Push/Pull', dow: 1, mins: 42 },
+  { id: 'L1', type: 'lift', day: 1, name: 'Day 1', title: 'Squat + Horizontal Push/Pull', dow: 1, mins: 30 },
   { id: 'MA', type: 'mob', key: 'A', name: 'Mobility A', title: 'Hips + Ankles + Front Core', dow: 2, mins: 19 },
-  { id: 'L2', type: 'lift', day: 2, name: 'Day 2', title: 'Hinge + Vertical Push/Pull', dow: 3, mins: 42 },
+  { id: 'L2', type: 'lift', day: 2, name: 'Day 2', title: 'Hinge + Vertical Push/Pull', dow: 3, mins: 30 },
   { id: 'MB', type: 'mob', key: 'B', name: 'Mobility B', title: 'Upper Body + Shoulders + Lateral Core', dow: 4, mins: 17 },
-  { id: 'L3', type: 'lift', day: 3, name: 'Day 3', title: 'Single-Leg + Incline', dow: 5, mins: 42 },
+  { id: 'L3', type: 'lift', day: 3, name: 'Day 3', title: 'Single-Leg + Incline', dow: 5, mins: 32 },
   { id: 'MC', type: 'mob', key: 'C', name: 'Mobility C', title: 'Full Body + Rotational Core', dow: 6, mins: 19 },
 ];
 
@@ -91,5 +82,5 @@ const MAIN_LIFTS = [
   { id: 'd1-2', label: 'Back squat' },
   { id: 'd1-3A', label: 'Bench press' },
   { id: 'd2-2', label: 'Trap bar deadlift' },
-  { id: 'd1-3B', label: 'Barbell row' },
+  { id: 'd1-dbrow', label: 'Dumbbell row' },
 ];
