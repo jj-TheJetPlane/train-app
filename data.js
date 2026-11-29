@@ -1,18 +1,18 @@
-// Default program, mobility sessions, and schedule. Loads match the tracker spreadsheet.
+// Default program, mobility sessions, and schedule. Loads are for the 9-week cycle starting Nov 30, 2026.
 const PROGRAM_VERSION = 2;
 const DEFAULT_PROGRAM = [
-  { id: 'd1-2', day: 1, slot: '1', name: 'Back squat', sets: 4, reps: '5', rest: '2 min', unit: 'lb', start: 210, add: 10, round: 5, cue: 'Brace first, full depth. Stop 1-2 reps short of failure.' },
-  { id: 'd1-3A', day: 1, slot: '2A', name: 'Barbell bench press', sets: 3, reps: '6', rest: '45-60 s', unit: 'lb', start: 155, add: 5, round: 5, cue: 'Superset with 2B. Feet planted, shoulder blades pinched.' },
-  { id: 'd1-dbrow', day: 1, slot: '2B', name: 'Dumbbell row (per DB)', sets: 3, reps: '8/side', rest: '90 s after pair', unit: 'lb', start: 55, add: 5, round: 5, cue: 'Flat back, pull toward the hip.' },
+  { id: 'd1-2', day: 1, slot: '1', name: 'Back squat', sets: 4, reps: '5', rest: '2 min', unit: 'lb', start: 225, add: 5, every: 1, round: 5, cue: 'Brace first, full depth. Stop 1-2 reps short of failure.' },
+  { id: 'd1-3A', day: 1, slot: '2A', name: 'Barbell bench press', sets: 3, reps: '6', rest: '45-60 s', unit: 'lb', start: 165, add: 5, every: 2, round: 5, cue: 'Superset with 2B. Feet planted, shoulder blades pinched.' },
+  { id: 'd1-dbrow', day: 1, slot: '2B', name: 'Dumbbell row (per DB)', sets: 3, reps: '8/side', rest: '90 s after pair', unit: 'lb', start: 55, add: 5, every: 2, round: 5, cue: 'Flat back, pull toward the hip.' },
 
-  { id: 'd2-2', day: 2, slot: '1', name: 'Trap bar deadlift', sets: 4, reps: '4', rest: '2 min', unit: 'lb', start: 300, add: 10, round: 5, cue: 'Push the floor away. Reset each rep.' },
-  { id: 'd2-3A', day: 2, slot: '2A', name: 'Overhead DB press (per DB)', sets: 3, reps: '8', rest: '45-60 s', unit: 'lb', start: 30, add: 2.5, round: 2.5, cue: 'Superset with 2B. Ribs down, glutes tight.' },
-  { id: 'd2-3B', day: 2, slot: '2B', name: 'Wide-grip pull-up (added weight)', sets: 3, reps: '6-10', rest: '90 s after pair', unit: 'lb', start: 0, add: 2.5, round: 2.5, cue: 'Chest to bar. Add load once you hit 3x10.' },
+  { id: 'd2-2', day: 2, slot: '1', name: 'Trap bar deadlift', sets: 4, reps: '4', rest: '2 min', unit: 'lb', start: 315, add: 5, every: 1, round: 5, cue: 'Push the floor away. Reset each rep.' },
+  { id: 'd2-3A', day: 2, slot: '2A', name: 'Overhead DB press (per DB)', sets: 3, reps: '8', rest: '45-60 s', unit: 'lb', start: 40, add: 5, every: 4, round: 5, cue: 'Superset with 2B. Ribs down, glutes tight.' },
+  { id: 'd2-3B', day: 2, slot: '2B', name: 'Wide-grip pull-up', sets: 3, reps: '8', rest: '90 s after pair', unit: 'lb', start: 0, add: 0, every: 2, round: 2.5, repStart: 8, repAdd: 1, cue: 'Chest to bar. Bodyweight, add reps as the cycle goes.' },
 
-  { id: 'd3-2A', day: 3, slot: '1A', name: 'Bulgarian split squat (per DB)', sets: 3, reps: '8/leg', rest: '45 s', unit: 'lb', start: 35, add: 5, round: 2.5, cue: 'Superset with 1B. Torso slightly forward, front heel down.' },
-  { id: 'd3-2B', day: 3, slot: '1B', name: 'Incline DB press (per DB)', sets: 3, reps: '8-10', rest: '60-75 s after pair', unit: 'lb', start: 55, add: 5, round: 2.5, cue: 'Control the lowering phase.' },
-  { id: 'd3-3A', day: 3, slot: '2A', name: 'Single-leg RDL (per DB)', sets: 3, reps: '8/leg', rest: '45 s', unit: 'lb', start: 30, add: 5, round: 2.5, cue: 'Superset with 2B. Hips square, soft knee.' },
-  { id: 'd3-cablerow', day: 3, slot: '2B', name: 'Seated cable row', sets: 3, reps: '10', rest: '60-75 s after pair', unit: 'lb', start: 110, add: 5, round: 5, cue: 'Sit tall, squeeze at the finish for 1 s.' },
+  { id: 'd3-2A', day: 3, slot: '1A', name: 'Bulgarian split squat (per DB)', sets: 3, reps: '8/leg', rest: '45 s', unit: 'lb', start: 40, add: 5, every: 2, round: 5, cue: 'Superset with 1B. Torso slightly forward, front heel down.' },
+  { id: 'd3-2B', day: 3, slot: '1B', name: 'Incline DB press (per DB)', sets: 3, reps: '8-10', rest: '60-75 s after pair', unit: 'lb', start: 65, add: 5, every: 2, round: 5, cue: 'Control the lowering phase.' },
+  { id: 'd3-3A', day: 3, slot: '2A', name: 'Single-leg RDL (per DB)', sets: 3, reps: '8/leg', rest: '45 s', unit: 'lb', start: 40, add: 5, every: 2, round: 5, cue: 'Superset with 2B. Hips square, soft knee.' },
+  { id: 'd3-cablerow', day: 3, slot: '2B', name: 'Seated cable row', sets: 3, reps: '10', rest: '60-75 s after pair', unit: 'lb', start: 160, add: 5, every: 2, round: 5, cue: 'Sit tall, squeeze at the finish for 1 s.' },
 ];
 
 const WARMUP = [

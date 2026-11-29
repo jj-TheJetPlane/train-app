@@ -51,6 +51,8 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: v
 .seg button { flex: 1; border: 0; background: none; padding: 9px 4px; border-radius: 9px; font: inherit; font-weight: 600; color: var(--muted); min-height: 40px; }
 .seg button.on { background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.15); }
 .seg button.dl.on { color: var(--warn); }
+.seg.many { display: grid; grid-template-columns: repeat(5, 1fr); }
+.seg button.dl { color: var(--warn); }
 
 .status { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--line); display: flex; align-items: center; justify-content: center; flex: none; font-size: 15px; font-weight: 700; }
 .status.done { background: var(--ok); border-color: var(--ok); color: #fff; }

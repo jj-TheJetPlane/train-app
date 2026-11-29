@@ -36,50 +36,123 @@ const fmtDate = (s) => fromIso(s).toLocaleDateString(undefined, { month: 'short'
 const num = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : 0; };
 const trim = (n) => String(+Number(n).toFixed(2));
 const mmss = (sec) => { const t = Math.max(0, Math.ceil(sec)); return `${Math.floor(t / 60)}:${pad(t % 60)}`; };
+const rnd = (x, r) => (r ? Math.round(x / r) * r : x);
+const clampWeeks = (n) => Math.min(16, Math.max(2, Math.round(n) || 4));
+const DATA_VERSION = 3;
 const DOW_NAMES = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
 // ---------- state ----------
 function defaultState() {
   return {
-    v: 1, programVersion: PROGRAM_VERSION, retired: [], cycle: 1, cycleStart: mondayOnOrAfter(todayIso()), weekOverride: null,
+    v: 1, programVersion: PROGRAM_VERSION, dataVersion: DATA_VERSION, retired: [], cycle: 1, cycleWeeks: 9, cycleStart: mondayOnOrAfter(todayIso()), weekOverride: null,
     settings: { deloadLoad: 0.9, deloadSets: 0.6, nextBasis: 'Wk 3', rpe: [7, 8, 9, 6] },
     program: JSON.parse(JSON.stringify(DEFAULT_PROGRAM)), logs: {}, history: [],
   };
 }
-// Apply a new default program to saved data. Keeps your edited loads on lifts that stay,
-// and remembers removed lifts so their logged history keeps its name.
+// Apply program updates to saved data. Logged workouts are never deleted.
 function migrate(s) {
-  if ((s.programVersion || 1) >= PROGRAM_VERSION) return s;
-  const saved = new Map(s.program.map((e) => [e.id, e]));
-  const kept = new Set(DEFAULT_PROGRAM.map((e) => e.id));
-  s.retired = (s.retired || []).concat(s.program.filter((e) => !kept.has(e.id)));
-  s.program = DEFAULT_PROGRAM.map((e) => (saved.has(e.id) ? { ...saved.get(e.id), slot: e.slot, cue: e.cue } : { ...e }));
-  s.programVersion = PROGRAM_VERSION;
+  if ((s.programVersion || 1) < 2) {
+    // Trimmed lifting days: keep edited loads on lifts that stay, remember removed ones for history.
+    const saved = new Map(s.program.map((e) => [e.id, e]));
+    const kept = new Set(DEFAULT_PROGRAM.map((e) => e.id));
+    s.retired = (s.retired || []).concat(s.program.filter((e) => !kept.has(e.id)));
+    s.program = DEFAULT_PROGRAM.map((e) => (saved.has(e.id) ? { ...saved.get(e.id), slot: e.slot, cue: e.cue } : { ...e }));
+    s.programVersion = 2;
+  }
+  if ((s.dataVersion || 2) < 3) {
+    startLongCycle(s);
+    s.dataVersion = 3;
+  }
   return s;
 }
+// One-time change: a 9-week cycle starting Nov 30, 2026, with the deload the week of Jan 25, 2027.
+function startLongCycle(s) {
+  const START = '2026-11-30';
+  if (todayIso() > '2027-01-31') { s.cycleWeeks = s.cycleWeeks || 4; return; }
+  if (s.cycleStart < START) {
+    const old = s.cycle;
+    const weekLoads = (ex) => {
+      const base = (k) => rnd(ex.start + k * ex.add, ex.round);
+      return [base(0), base(1), base(2), rnd(base(2) * s.settings.deloadLoad, ex.round)];
+    };
+    const loads = Object.fromEntries(s.program.map((ex) => [ex.id, weekLoads(ex)]));
+    const peak = Object.fromEntries(s.program.map((ex) => [ex.id, loads[ex.id][2]]));
+    s.history.push({ cycle: old, cycleStart: s.cycleStart, loads, peak });
+    s.cycle = old + 1;
+    // Anything already logged on or after the new start date belongs to the new cycle.
+    for (const [key, log] of Object.entries(s.logs)) {
+      const [c, , sid] = key.split('-');
+      if (Number(c) !== old || !(log.date >= START)) continue;
+      s.logs[`${s.cycle}-${Math.min(9, Math.floor(daysBetween(START, log.date) / 7) + 1)}-${sid}`] = log;
+      delete s.logs[key];
+    }
+  }
+  // Week 1 start, add, rounding, and weeks per step. Lifts not listed keep their saved start.
+  const plan = {
+    'd1-2': [225, 5, 5, 1], 'd1-3A': [165, 5, 5, 2], 'd2-2': [315, 5, 5, 1], 'd2-3A': [40, 5, 5, 4],
+    'd3-2A': [40, 5, 5, 2], 'd3-2B': [65, 5, 5, 2], 'd3-3A': [40, 5, 5, 2], 'd3-cablerow': [160, 5, 5, 2],
+  };
+  s.program.forEach((ex) => {
+    ex.every = 2;
+    if (plan[ex.id]) [ex.start, ex.add, ex.round, ex.every] = plan[ex.id];
+    // Pull-ups progress by reps at bodyweight.
+    if (ex.id === 'd2-3B') {
+      const { name, cue, reps, start, add, repStart, repAdd } = DEFAULT_PROGRAM.find((e) => e.id === ex.id);
+      Object.assign(ex, { name, cue, reps, start, add, repStart, repAdd });
+    }
+  });
+  s.cycleStart = START;
+  s.cycleWeeks = 9;
+  s.weekOverride = null;
+}
+let loadFailed = false;
 function loadState() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) { const s = JSON.parse(raw); if (s && s.program && s.settings) return migrate(s); }
-  } catch (e) { /* fall through */ }
+    if (raw) {
+      const s = JSON.parse(raw);
+      if (s && s.program && s.settings) {
+        if ((s.dataVersion || 2) < DATA_VERSION) localStorage.setItem(`${KEY}.before-v${DATA_VERSION}`, raw);
+        return migrate(s);
+      }
+    }
+  } catch (e) {
+    loadFailed = true; // never overwrite saved data that could not be read
+    console.error(e);
+  }
   return defaultState();
 }
 let S = loadState();
 const ui = { week: null, lastRoute: '', rest: null, guided: null, wake: null, tickStarted: false };
 function save() {
+  if (loadFailed) { toast('Saved data could not be loaded, so nothing is being saved.'); return; }
   try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save. Storage may be full or blocked.'); }
 }
 save();
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
 // ---------- program math ----------
-const rnd = (x, r) => (r ? Math.round(x / r) * r : x);
+const weeks = () => S.cycleWeeks || 4;
+// Weeks before the last one build (adding load every `every` weeks). The last week is the deload.
 function loadFor(ex, wk) {
-  const base = (k) => rnd(ex.start + k * ex.add, ex.round);
-  return wk <= 3 ? base(wk - 1) : rnd(base(2) * S.settings.deloadLoad, ex.round);
+  const base = (w) => rnd(ex.start + Math.floor((w - 1) / (ex.every || 1)) * ex.add, ex.round);
+  return wk < weeks() ? base(wk) : rnd(base(weeks() - 1) * S.settings.deloadLoad, ex.round);
+}
+function rpeFor(wk) {
+  const [first, , peak, deload] = S.settings.rpe;
+  if (wk >= weeks()) return deload;
+  if (weeks() <= 2) return peak;
+  return Math.round((first + (peak - first) * (wk - 1) / (weeks() - 2)) * 2) / 2;
+}
+// Lifts with repStart add reps instead of load. The deload applies the load factor to peak reps.
+const byReps = (ex) => ex.repStart != null;
+function repsFor(ex, wk) {
+  if (!byReps(ex)) return ex.reps;
+  const base = (w) => ex.repStart + Math.floor((w - 1) / (ex.every || 1)) * ex.repAdd;
+  return String(wk < weeks() ? base(wk) : Math.round(base(weeks() - 1) * S.settings.deloadLoad));
 }
 function setsFor(ex, wk) {
-  return wk === 4 ? Math.max(1, Math.ceil(+(ex.sets * S.settings.deloadSets).toFixed(6))) : ex.sets;
+  return wk === weeks() ? Math.max(1, Math.ceil(+(ex.sets * S.settings.deloadSets).toFixed(6))) : ex.sets;
 }
 function fmtLoad(ex, v) {
   if (!v) return ex.unit === 'in' ? '0 in' : 'BW';
@@ -101,10 +174,10 @@ function calWeek() {
   const d = daysBetween(S.cycleStart, todayIso());
   if (d < 0) return { wk: 1, pre: -d, done: false };
   const w = Math.floor(d / 7) + 1;
-  return { wk: Math.min(w, 4), pre: 0, done: w > 4 };
+  return { wk: Math.min(w, weeks()), pre: 0, done: w > weeks() };
 }
-const activeWeek = () => S.weekOverride || calWeek().wk;
-const viewWeek = () => ui.week || activeWeek();
+const activeWeek = () => Math.min(S.weekOverride || calWeek().wk, weeks());
+const viewWeek = () => Math.min(ui.week || activeWeek(), weeks());
 
 // ---------- logs ----------
 const logKey = (sid, wk, cycle = S.cycle) => `${cycle}-${wk}-${sid}`;
@@ -124,7 +197,7 @@ function status(sid, wk) {
 function makeEx(ex, wk) {
   const w = loadFor(ex, wk);
   const n = setsFor(ex, wk);
-  return { sets: Array.from({ length: n }, () => ({ w: w || '', r: '', done: false })), note: '', t: { load: w, sets: n, reps: ex.reps } };
+  return { sets: Array.from({ length: n }, () => ({ w: w || '', r: '', done: false })), note: '', t: { load: w, sets: n, reps: repsFor(ex, wk) } };
 }
 function exData(sid, wk, ex, create) {
   const log = create ? ensureLog(sid, wk) : getLog(sid, wk);
@@ -261,7 +334,7 @@ function viewToday() {
   v.append(h('h1', {}, 'Train'));
   v.append(h('div', { class: 'row' },
     h('div', { class: 'sub grow' }, `Cycle ${S.cycle} · Week ${aw}`),
-    aw === 4 ? h('span', { class: 'chip warn' }, 'DELOAD WEEK') : h('span', { class: 'chip acc' }, `Target RPE ${S.settings.rpe[aw - 1]}`)));
+    aw === weeks() ? h('span', { class: 'chip warn' }, 'DELOAD WEEK') : h('span', { class: 'chip acc' }, `Target RPE ${rpeFor(aw)}`)));
 
   if (cw.pre > 0 && !S.weekOverride) {
     v.append(h('div', { class: 'banner info' }, `Cycle starts ${fmtDate(S.cycleStart)} (in ${cw.pre} day${cw.pre > 1 ? 's' : ''}).`,
@@ -290,9 +363,10 @@ function viewToday() {
   v.append(card);
 
   // week picker
-  v.append(h('h2', {}, 'Week'));
-  v.append(h('div', { class: 'seg' }, [1, 2, 3, 4].map((w) =>
-    h('button', { class: `${w === wk ? 'on' : ''} ${w === 4 ? 'dl' : ''}`, onclick: () => { ui.week = w; render(); } }, w === 4 ? 'Wk 4 deload' : `Wk ${w}`))));
+  const wkStart = addDays(S.cycleStart, (wk - 1) * 7);
+  v.append(h('h2', {}, `Week ${wk} of ${weeks()} · ${fmtDate(wkStart)} to ${fmtDate(addDays(wkStart, 6))}`));
+  v.append(h('div', { class: 'seg many' }, Array.from({ length: weeks() }, (_, i) => i + 1).map((w) =>
+    h('button', { class: `${w === wk ? 'on' : ''} ${w === weeks() ? 'dl' : ''}`, onclick: () => { ui.week = w; render(); } }, w === weeks() ? 'Deload' : String(w)))));
   const rows = h('div', { class: 'card', style: 'padding:4px 14px' });
   let doneCount = 0;
   SESSIONS.forEach((s) => {
@@ -309,13 +383,13 @@ function viewToday() {
 
   // cycle progress
   let lifts = 0, mobs = 0;
-  for (let w = 1; w <= 4; w++) SESSIONS.forEach((s) => { if (status(s.id, w) === 'done') (s.type === 'lift' ? lifts++ : mobs++); });
+  for (let w = 1; w <= weeks(); w++) SESSIONS.forEach((s) => { if (status(s.id, w) === 'done') (s.type === 'lift' ? lifts++ : mobs++); });
   v.append(h('h2', {}, `Cycle ${S.cycle} progress`));
   v.append(h('div', { class: 'card' },
-    h('div', { class: 'row small' }, h('div', { class: 'grow' }, 'Lifting'), h('div', { class: 'b' }, `${lifts} / 12`)),
-    h('div', { class: 'bar', style: 'margin:6px 0 12px' }, h('i', { style: `width:${lifts / 12 * 100}%` })),
-    h('div', { class: 'row small' }, h('div', { class: 'grow' }, 'Mobility'), h('div', { class: 'b' }, `${mobs} / 12`)),
-    h('div', { class: 'bar', style: 'margin-top:6px' }, h('i', { style: `width:${mobs / 12 * 100}%` }))));
+    h('div', { class: 'row small' }, h('div', { class: 'grow' }, 'Lifting'), h('div', { class: 'b' }, `${lifts} / ${weeks() * 3}`)),
+    h('div', { class: 'bar', style: 'margin:6px 0 12px' }, h('i', { style: `width:${lifts / (weeks() * 3) * 100}%` })),
+    h('div', { class: 'row small' }, h('div', { class: 'grow' }, 'Mobility'), h('div', { class: 'b' }, `${mobs} / ${weeks() * 3}`)),
+    h('div', { class: 'bar', style: 'margin-top:6px' }, h('i', { style: `width:${mobs / (weeks() * 3) * 100}%` }))));
   return v;
 }
 function openSession(s, wk) {
@@ -334,8 +408,8 @@ function viewLift(day) {
     log && log.startedAt && !finished ? h('span', { class: 'chip', id: 'elapsed', 'data-start': log.startedAt }, '0:00') : null));
   v.append(h('h1', {}, `${sess.name}: ${sess.title}`));
   v.append(h('div', { class: 'row', style: 'margin:4px 0 8px' },
-    h('span', { class: `chip ${wk === 4 ? 'warn' : 'acc'}` }, wk === 4 ? 'Week 4 · deload' : `Week ${wk}`),
-    h('span', { class: 'chip' }, `Target RPE ${S.settings.rpe[wk - 1]}`),
+    h('span', { class: `chip ${wk === weeks() ? 'warn' : 'acc'}` }, wk === weeks() ? `Week ${wk} · deload` : `Week ${wk}`),
+    h('span', { class: 'chip' }, `Target RPE ${rpeFor(wk)}`),
     finished ? h('span', { class: 'chip ok' }, 'Complete') : null));
 
   v.append(h('details', { class: 'card' }, h('summary', {}, 'Warm-up (about 9 min)'),
@@ -365,14 +439,14 @@ function exCard(sess, wk, ex) {
       h('div', { class: 'target' }, `${d.t.sets} x ${d.t.reps} @ ${fmtLoad(ex, load)}`),
       h('div', { class: 'cue' }, `Rest ${ex.rest}${letter ? ' · superset' : ''}`),
       h('div', { class: 'cue' }, ex.cue))));
-  const hdrUnit = ex.unit === 'BW' || (ex.unit === 'lb' && ex.start === 0 && ex.add <= 2.5 && /added/.test(ex.name)) ? '+lb' : ex.unit;
+  const hdrUnit = ex.unit === 'BW' || byReps(ex) ? '+lb' : ex.unit;
   card.append(h('div', { class: 'sethead' }, h('span', {}, 'Set'), h('span', {}, hdrUnit), h('span', {}, 'Reps'), h('span', {}, '')));
   d.sets.forEach((s, i) => {
     const row = h('div', { class: `set ${s.done ? 'done' : ''}` },
       h('div', { class: 'sn' }, i + 1),
       h('input', { class: 'inp', type: 'number', inputmode: 'decimal', step: 'any', placeholder: 'BW', value: s.w, 'aria-label': `Set ${i + 1} weight`,
         onchange: (e) => { exData(sess.id, wk, ex, true).sets[i].w = e.target.value; save(); } }),
-      h('input', { class: 'inp', type: 'number', inputmode: 'numeric', placeholder: ex.reps.replace(/\/.*|\s*m$/, ''), value: s.r, 'aria-label': `Set ${i + 1} reps`,
+      h('input', { class: 'inp', type: 'number', inputmode: 'numeric', placeholder: String(d.t.reps).replace(/\/.*|\s*m$/, ''), value: s.r, 'aria-label': `Set ${i + 1} reps`,
         onchange: (e) => { exData(sess.id, wk, ex, true).sets[i].r = e.target.value; save(); } }),
       h('button', { class: 'chk', 'aria-label': `Complete set ${i + 1}`, onclick: (e) => {
         unlockAudio();
@@ -382,7 +456,7 @@ function exCard(sess, wk, ex) {
         const set = dd.sets[i];
         set.w = ins[0].value; set.r = ins[1].value;
         set.done = !set.done;
-        if (set.done && set.r === '') set.r = String(firstNum(ex.reps));
+        if (set.done && set.r === '') set.r = String(firstNum(dd.t.reps));
         save();
         if (set.done) {
           const last = dd.sets.every((x) => x.done);
@@ -423,7 +497,7 @@ function viewMob(key) {
   v.append(h('div', { class: 'top' }, h('button', { class: 'back', onclick: () => go('#/') }, '‹ Today')));
   v.append(h('h1', {}, `${def.name}: ${def.title}`));
   v.append(h('div', { class: 'row', style: 'margin:4px 0 8px' },
-    h('span', { class: `chip ${wk === 4 ? 'warn' : 'acc'}` }, wk === 4 ? 'Week 4 · easy week' : `Week ${wk}`),
+    h('span', { class: `chip ${wk === weeks() ? 'warn' : 'acc'}` }, wk === weeks() ? `Week ${wk} · easy week` : `Week ${wk}`),
     h('span', { class: 'chip' }, `About ${def.mins} min`),
     finished ? h('span', { class: 'chip ok' }, 'Complete') : null));
   v.append(h('details', { class: 'card' }, h('summary', {}, 'How to do these'),
@@ -577,8 +651,13 @@ function viewPlan() {
       card.append(h('div', { class: 'row', style: `padding:12px 0;${i ? 'border-top:1px solid var(--line);' : ''}cursor:pointer`, onclick: () => openEditEx(ex.id) },
         h('div', { class: 'slot', style: 'min-width:30px;height:30px;font-size:12px' }, ex.slot),
         h('div', { class: 'grow' }, h('div', { class: 'b' }, ex.name),
-          h('div', { class: 'small muted' }, `${ex.sets} x ${ex.reps} · +${trim(ex.add)} ${ex.unit === 'BW' ? '' : ex.unit}/wk`),
-          h('div', { class: 'small' }, [1, 2, 3, 4].map((w) => h('span', { style: `margin-right:10px;${w === 4 ? 'color:var(--warn)' : ''}` }, `W${w} ${fmtLoad(ex, loadFor(ex, w)).replace(' lb', '')}`)))),
+          h('div', { class: 'small muted' }, byReps(ex)
+            ? `${ex.sets} sets · +${ex.repAdd} rep every ${(ex.every || 1) > 1 ? `${ex.every} weeks` : 'week'}`
+            : `${ex.sets} x ${ex.reps}${ex.add ? ` · +${trim(ex.add)} ${ex.unit === 'BW' ? '' : ex.unit} every ${(ex.every || 1) > 1 ? `${ex.every} weeks` : 'week'}` : ''}`),
+          (() => {
+            const at = (w) => (byReps(ex) ? `${repsFor(ex, w)} reps` : fmtLoad(ex, loadFor(ex, w)));
+            return h('div', { class: 'small' }, `Week 1: ${at(1)} · Peak: ${at(weeks() - 1)} · `, h('span', { style: 'color:var(--warn)' }, `Deload: ${at(weeks())}`));
+          })()),
         h('span', { class: 'muted' }, '›')));
     });
     v.append(card);
@@ -596,16 +675,22 @@ function openEditEx(id) {
   const close = () => { o.className = ''; o.replaceChildren(); };
   o.replaceChildren(h('div', { class: 'sheet' },
     h('div', { class: 'b', style: 'font-size:18px' }, ex.name),
-    h('div', { class: 'small muted' }, 'Week 1 uses the start load. Each week adds the weekly add. Week 4 is the deload.'),
-    h('div', { class: 'two' }, f(`Start load (${ex.unit})`, 'start'), f('Weekly add', 'add')),
+    h('div', { class: 'small muted' }, 'Week 1 uses the start load. The load goes up by the add amount every N weeks. The last week of the cycle is the deload.'),
+    h('div', { class: 'two' }, f(`Start load (${ex.unit})`, 'start'), f('Add', 'add')),
+    f('Add every N weeks', 'every', 'number', { value: ex.every || 1 }),
     h('div', { class: 'two' }, f('Round to', 'round'), f('Sets', 'sets')),
-    h('div', { class: 'two' }, f('Reps', 'reps', 'text'), f('Rest', 'rest', 'text')),
+    byReps(ex)
+      ? h('div', { class: 'two' }, f('Start reps', 'repStart'), f('Reps added per step', 'repAdd'))
+      : null,
+    h('div', { class: 'two' }, byReps(ex) ? null : f('Reps', 'reps', 'text'), f('Rest', 'rest', 'text')),
     h('div', { class: 'two', style: 'margin-top:14px' },
       h('button', { class: 'btn', onclick: close }, 'Cancel'),
       h('button', { class: 'btn primary', onclick: () => {
-        ['start', 'add', 'round', 'sets'].forEach((k) => { ex[k] = num($(`#f-${k}`).value); });
-        if (!ex.round) ex.round = 1; if (ex.sets < 1) ex.sets = 1;
-        ex.reps = $('#f-reps').value || ex.reps; ex.rest = $('#f-rest').value || ex.rest;
+        ['start', 'add', 'every', 'round', 'sets'].forEach((k) => { ex[k] = num($(`#f-${k}`).value); });
+        if (!ex.round) ex.round = 1; ex.every = Math.max(1, Math.round(ex.every)); if (ex.sets < 1) ex.sets = 1;
+        if (byReps(ex)) { ex.repStart = Math.max(1, Math.round(num($('#f-repStart').value))); ex.repAdd = Math.max(0, Math.round(num($('#f-repAdd').value))); ex.reps = String(ex.repStart); }
+        else ex.reps = $('#f-reps').value || ex.reps;
+        ex.rest = $('#f-rest').value || ex.rest;
         save(); close(); render();
       } }, 'Save'))));
 }
@@ -649,8 +734,11 @@ function viewProgress() {
   });
   v.append(h('h2', {}, `Planned loads, cycle ${S.cycle}`));
   const rows = MAIN_LIFTS.map((m) => ({ m, ex: S.program.find((e) => e.id === m.id) })).filter((r) => r.ex);
-  const tbl = h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, h('th', {}, 'Lift'), [1, 2, 3, 4].map((w) => h('th', { class: w === 4 ? 'dl' : '' }, `Wk ${w}`)))),
-    h('tbody', {}, rows.map((r) => h('tr', {}, h('td', {}, r.m.label), [1, 2, 3, 4].map((w) => h('td', { class: w === 4 ? 'dl' : '' }, trim(loadFor(r.ex, w))))))));
+  const short = { 'd1-2': 'Squat', 'd1-3A': 'Bench', 'd2-2': 'Deadlift', 'd1-dbrow': 'DB row' };
+  const tbl = h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, h('th', {}, 'Week'), rows.map((r) => h('th', {}, short[r.m.id] || r.m.label)))),
+    h('tbody', {}, Array.from({ length: weeks() }, (_, i) => i + 1).map((w) => h('tr', {},
+      h('td', { class: w === weeks() ? 'dl' : '' }, `${w} · ${fmtDate(addDays(S.cycleStart, (w - 1) * 7))}`),
+      rows.map((r) => h('td', { class: w === weeks() ? 'dl' : '' }, trim(loadFor(r.ex, w))))))));
   v.append(h('div', { class: 'card' }, tbl));
   if (S.history.length) {
     v.append(h('h2', {}, 'Past cycles'));
@@ -663,30 +751,34 @@ function viewProgress() {
 
 // ---------- Roll forward ----------
 function openRollForward() {
-  const basis = S.settings.nextBasis === 'Wk 2' ? 2 : 3;
+  const basis = Math.max(1, S.settings.nextBasis === 'Wk 2' ? weeks() - 2 : weeks() - 1);
   const o = $('#overlay'); o.className = '';
   const newStart = {};
-  S.program.forEach((ex) => { newStart[ex.id] = loadFor(ex, basis); });
+  S.program.forEach((ex) => { newStart[ex.id] = byReps(ex) ? repsFor(ex, basis) : loadFor(ex, basis); });
   const startDate = mondayOnOrAfter(todayIso());
   const close = () => { o.replaceChildren(); };
   const wrap = h('div', { class: 'g-wrap' });
   wrap.append(h('div', { class: 'top' }, h('button', { class: 'back', onclick: close }, '✕ Close')));
   wrap.append(h('h1', {}, `Start cycle ${S.cycle + 1}`));
-  wrap.append(h('div', { class: 'sub' }, `New start loads come from your Week ${basis} loads. Adjust any lift before you confirm.`));
+  wrap.append(h('div', { class: 'sub' }, `New starting targets come from your Week ${basis} loads. Adjust any lift before you confirm.`));
   const card = h('div', { class: 'card', style: 'margin-top:12px' });
   S.program.forEach((ex, i) => {
     card.append(h('div', { class: 'row', style: `padding:8px 0;${i ? 'border-top:1px solid var(--line);' : ''}` },
-      h('div', { class: 'grow' }, h('div', { class: 'b small' }, ex.name), h('div', { class: 'small muted' }, `Was ${fmtLoad(ex, ex.start)}`)),
+      h('div', { class: 'grow' }, h('div', { class: 'b small' }, ex.name), h('div', { class: 'small muted' }, byReps(ex) ? `Start reps. Was ${ex.repStart}` : `Was ${fmtLoad(ex, ex.start)}`)),
       h('input', { class: 'inp', style: 'width:100px', type: 'number', inputmode: 'decimal', step: 'any', value: newStart[ex.id], id: `rf-${ex.id}` })));
   });
   wrap.append(card);
   wrap.append(h('div', { class: 'field' }, h('label', {}, 'Cycle start date (Monday)'), h('input', { class: 'inp text', type: 'date', id: 'rf-date', value: startDate })));
+  wrap.append(h('div', { class: 'field' }, h('label', {}, 'Cycle length in weeks (including the deload)'), h('input', { class: 'inp text', type: 'number', inputmode: 'numeric', id: 'rf-weeks', value: weeks() })));
   wrap.append(h('div', { class: 'g-btns' }, h('button', { class: 'btn primary', onclick: () => {
     const peak = {};
-    MAIN_LIFTS.forEach((m) => { const ex = exById(m.id); if (ex) peak[m.id] = loadFor(ex, 3); });
-    S.history.push({ cycle: S.cycle, cycleStart: S.cycleStart, loads: Object.fromEntries(S.program.map((ex) => [ex.id, [1, 2, 3, 4].map((w) => loadFor(ex, w))])), peak });
-    S.program.forEach((ex) => { ex.start = num($(`#rf-${ex.id}`).value); });
-    S.cycle += 1; S.cycleStart = $('#rf-date').value || startDate; S.weekOverride = null; ui.week = null;
+    MAIN_LIFTS.forEach((m) => { const ex = exById(m.id); if (ex) peak[m.id] = loadFor(ex, weeks() - 1); });
+    S.history.push({ cycle: S.cycle, cycleStart: S.cycleStart, loads: Object.fromEntries(S.program.map((ex) => [ex.id, Array.from({ length: weeks() }, (_, i) => loadFor(ex, i + 1))])), peak });
+    S.program.forEach((ex) => {
+      const v = num($(`#rf-${ex.id}`).value);
+      if (byReps(ex)) { ex.repStart = Math.round(v); ex.reps = String(ex.repStart); } else ex.start = v;
+    });
+    S.cycleWeeks = clampWeeks(num($('#rf-weeks').value)); S.cycle += 1; S.cycleStart = $('#rf-date').value || startDate; S.weekOverride = null; ui.week = null;
     save(); close(); toast(`Cycle ${S.cycle} started.`); go('#/');
   } }, `Begin cycle ${S.cycle + 1}`)));
   o.replaceChildren(wrap);
@@ -699,22 +791,24 @@ function viewSettings() {
   v.append(h('h2', {}, 'Cycle'));
   v.append(h('div', { class: 'card' },
     h('div', { class: 'field' }, h('label', {}, `Cycle ${S.cycle} start date (Monday of Week 1)`), h('input', { class: 'inp text', type: 'date', value: S.cycleStart, onchange: (e) => { if (e.target.value) { S.cycleStart = e.target.value; save(); } } })),
+    h('div', { class: 'field' }, h('label', {}, 'Cycle length in weeks (including the deload)'), h('input', { class: 'inp text', type: 'number', inputmode: 'numeric', value: weeks(), onchange: (e) => { S.cycleWeeks = clampWeeks(num(e.target.value)); ui.week = null; save(); render(); } }),
+      h('div', { class: 'small muted', style: 'margin-top:4px' }, `Deload week starts ${fmtDate(addDays(S.cycleStart, (weeks() - 1) * 7))}.`)),
     h('div', { class: 'field' }, h('label', {}, 'Week override (use if you miss a week)'),
       (() => { const s = h('select', { class: 'inp text', onchange: (e) => { S.weekOverride = e.target.value ? Number(e.target.value) : null; ui.week = null; save(); } },
-        h('option', { value: '' }, 'Follow the calendar'), [1, 2, 3, 4].map((w) => h('option', { value: w }, `Force week ${w}`))); s.value = S.weekOverride || ''; return s; })()),
+        h('option', { value: '' }, 'Follow the calendar'), Array.from({ length: weeks() }, (_, i) => h('option', { value: i + 1 }, `Force week ${i + 1}`))); s.value = S.weekOverride || ''; return s; })()),
     h('button', { class: 'btn', onclick: () => { if (confirm('End this cycle now and set up the next one?')) openRollForward(); } }, 'End cycle and start the next')));
 
   v.append(h('h2', {}, 'Periodization'));
   const st = S.settings;
   v.append(h('div', { class: 'card' },
     h('div', { class: 'two' },
-      h('div', { class: 'field' }, h('label', {}, 'Wk 4 load factor'), h('input', { class: 'inp text', type: 'number', inputmode: 'decimal', step: '0.05', value: st.deloadLoad, onchange: (e) => { st.deloadLoad = num(e.target.value) || 0.9; save(); } })),
-      h('div', { class: 'field' }, h('label', {}, 'Wk 4 set factor'), h('input', { class: 'inp text', type: 'number', inputmode: 'decimal', step: '0.05', value: st.deloadSets, onchange: (e) => { st.deloadSets = num(e.target.value) || 0.6; save(); } }))),
+      h('div', { class: 'field' }, h('label', {}, 'Deload load factor'), h('input', { class: 'inp text', type: 'number', inputmode: 'decimal', step: '0.05', value: st.deloadLoad, onchange: (e) => { st.deloadLoad = num(e.target.value) || 0.9; save(); } })),
+      h('div', { class: 'field' }, h('label', {}, 'Deload set factor'), h('input', { class: 'inp text', type: 'number', inputmode: 'decimal', step: '0.05', value: st.deloadSets, onchange: (e) => { st.deloadSets = num(e.target.value) || 0.6; save(); } }))),
     h('div', { class: 'field' }, h('label', {}, 'Next cycle starts from'),
-      (() => { const s = h('select', { class: 'inp text', onchange: (e) => { st.nextBasis = e.target.value; save(); } }, h('option', { value: 'Wk 3' }, 'Week 3 loads (faster)'), h('option', { value: 'Wk 2' }, 'Week 2 loads (conservative)')); s.value = st.nextBasis; return s; })()),
-    h('div', { class: 'field' }, h('label', {}, 'Target RPE, weeks 1 to 4'),
-      h('div', { style: 'display:grid;grid-template-columns:repeat(4,1fr);gap:8px' }, st.rpe.map((r, i) =>
-        h('input', { class: 'inp', type: 'number', inputmode: 'decimal', step: '0.5', value: r, onchange: (e) => { st.rpe[i] = num(e.target.value); save(); } }))))));
+      (() => { const s = h('select', { class: 'inp text', onchange: (e) => { st.nextBasis = e.target.value; save(); } }, h('option', { value: 'Wk 3' }, 'Peak week loads (faster)'), h('option', { value: 'Wk 2' }, 'Week before the peak (conservative)')); s.value = st.nextBasis; return s; })()),
+    h('div', { class: 'field' }, h('label', {}, 'Target RPE: first week, peak week, deload'),
+      h('div', { style: 'display:grid;grid-template-columns:repeat(3,1fr);gap:8px' }, [0, 2, 3].map((i) =>
+        h('input', { class: 'inp', type: 'number', inputmode: 'decimal', step: '0.5', value: st.rpe[i], onchange: (e) => { st.rpe[i] = num(e.target.value); save(); } }))))));
 
   v.append(h('h2', {}, 'Backup'));
   v.append(h('div', { class: 'card' },
