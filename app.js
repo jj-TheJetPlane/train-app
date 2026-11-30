@@ -38,13 +38,18 @@ const trim = (n) => String(+Number(n).toFixed(2));
 const mmss = (sec) => { const t = Math.max(0, Math.ceil(sec)); return `${Math.floor(t / 60)}:${pad(t % 60)}`; };
 const rnd = (x, r) => (r ? Math.round(x / r) * r : x);
 const clampWeeks = (n) => Math.min(16, Math.max(2, Math.round(n) || 4));
-const DATA_VERSION = 3;
+const DATA_VERSION = 4;
+// Block 1: Nov 30, 3 build weeks and a Christmas deload. Block 2 starts by itself on Dec 28
+// and continues the progression 3 weeks in, with the deload the week of Jan 25.
+const BLOCK2 = { cycleStart: '2026-12-28', cycleWeeks: 5, offset: 3 };
 const DOW_NAMES = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
 // ---------- state ----------
 function defaultState() {
+  const planned = todayIso() < BLOCK2.cycleStart;
   return {
-    v: 1, programVersion: PROGRAM_VERSION, dataVersion: DATA_VERSION, retired: [], cycle: 1, cycleWeeks: 9, cycleStart: mondayOnOrAfter(todayIso()), weekOverride: null,
+    weekOffset: 0, planned: planned ? [{ ...BLOCK2 }] : [],
+    v: 1, programVersion: PROGRAM_VERSION, dataVersion: DATA_VERSION, retired: [], cycle: 1, cycleWeeks: planned ? 4 : 5, cycleStart: planned ? '2026-11-30' : mondayOnOrAfter(todayIso()), weekOverride: null,
     settings: { deloadLoad: 0.9, deloadSets: 0.6, nextBasis: 'Wk 3', rpe: [7, 8, 9, 6] },
     program: JSON.parse(JSON.stringify(DEFAULT_PROGRAM)), logs: {}, history: [],
   };
@@ -62,6 +67,15 @@ function migrate(s) {
   if ((s.dataVersion || 2) < 3) {
     startLongCycle(s);
     s.dataVersion = 3;
+  }
+  if (s.dataVersion < 4) {
+    if (s.cycleStart === '2026-11-30' && s.cycleWeeks === 9) {
+      s.cycleWeeks = 4;
+      s.weekOffset = 0;
+      s.planned = [{ ...BLOCK2 }];
+      s.weekOverride = null;
+    }
+    s.dataVersion = 4;
   }
   return s;
 }
@@ -133,9 +147,10 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist().
 
 // ---------- program math ----------
 const weeks = () => S.cycleWeeks || 4;
+const offset = () => S.weekOffset || 0;
 // Weeks before the last one build (adding load every `every` weeks). The last week is the deload.
 function loadFor(ex, wk) {
-  const base = (w) => rnd(ex.start + Math.floor((w - 1) / (ex.every || 1)) * ex.add, ex.round);
+  const base = (w) => rnd(ex.start + Math.floor((w - 1 + offset()) / (ex.every || 1)) * ex.add, ex.round);
   return wk < weeks() ? base(wk) : rnd(base(weeks() - 1) * S.settings.deloadLoad, ex.round);
 }
 function rpeFor(wk) {
@@ -148,7 +163,7 @@ function rpeFor(wk) {
 const byReps = (ex) => ex.repStart != null;
 function repsFor(ex, wk) {
   if (!byReps(ex)) return ex.reps;
-  const base = (w) => ex.repStart + Math.floor((w - 1) / (ex.every || 1)) * ex.repAdd;
+  const base = (w) => ex.repStart + Math.floor((w - 1 + offset()) / (ex.every || 1)) * ex.repAdd;
   return String(wk < weeks() ? base(wk) : Math.round(base(weeks() - 1) * S.settings.deloadLoad));
 }
 function setsFor(ex, wk) {
@@ -170,6 +185,31 @@ const exById = (id) => S.program.find((e) => e.id === id) || (S.retired || []).f
 const exFor = (day) => S.program.filter((e) => e.day === day);
 
 // ---------- week / cycle ----------
+function archiveCycle() {
+  const peak = {};
+  MAIN_LIFTS.forEach((m) => { const ex = exById(m.id); if (ex) peak[m.id] = loadFor(ex, weeks() - 1); });
+  S.history.push({ cycle: S.cycle, cycleStart: S.cycleStart, loads: Object.fromEntries(S.program.map((ex) => [ex.id, Array.from({ length: weeks() }, (_, i) => loadFor(ex, i + 1))])), peak });
+}
+// Switch to a planned block once its start date arrives.
+function advancePlanned() {
+  let changed = false;
+  while (S.planned && S.planned.length && todayIso() >= S.planned[0].cycleStart) {
+    const next = S.planned.shift();
+    const old = S.cycle;
+    archiveCycle();
+    S.cycle += 1; S.cycleStart = next.cycleStart; S.cycleWeeks = next.cycleWeeks; S.weekOffset = next.offset; S.weekOverride = null;
+    for (const [key, log] of Object.entries(S.logs)) {
+      const [c, , sid] = key.split('-');
+      if (Number(c) !== old || !(log.date >= next.cycleStart)) continue;
+      const wk = Math.min(next.cycleWeeks, Math.floor(daysBetween(next.cycleStart, log.date) / 7) + 1);
+      S.logs[`${S.cycle}-${wk}-${sid}`] = log;
+      delete S.logs[key];
+    }
+    changed = true;
+  }
+  if (changed) { ui.week = null; save(); }
+  return changed;
+}
 function calWeek() {
   const d = daysBetween(S.cycleStart, todayIso());
   if (d < 0) return { wk: 1, pre: -d, done: false };
@@ -238,6 +278,7 @@ async function wake(on) {
   } catch (e) { ui.wake = null; }
 }
 document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && advancePlanned()) render();
   if (document.visibilityState === 'visible' && (ui.guided || ui.rest || /^#\/(lift|mob)\//.test(location.hash))) wake(true);
 });
 function toast(msg) {
@@ -300,6 +341,7 @@ function drawTabs() {
   })));
 }
 function render() {
+  advancePlanned();
   const route = location.hash.slice(2);
   const [name, arg] = route.split('/');
   const y = window.scrollY;
@@ -675,7 +717,7 @@ function openEditEx(id) {
   const close = () => { o.className = ''; o.replaceChildren(); };
   o.replaceChildren(h('div', { class: 'sheet' },
     h('div', { class: 'b', style: 'font-size:18px' }, ex.name),
-    h('div', { class: 'small muted' }, 'Week 1 uses the start load. The load goes up by the add amount every N weeks. The last week of the cycle is the deload.'),
+    h('div', { class: 'small muted' }, 'The progression begins at the start load and goes up by the add amount every N weeks. A continued block picks up partway up. The last week is the deload.'),
     h('div', { class: 'two' }, f(`Start load (${ex.unit})`, 'start'), f('Add', 'add')),
     f('Add every N weeks', 'every', 'number', { value: ex.every || 1 }),
     h('div', { class: 'two' }, f('Round to', 'round'), f('Sets', 'sets')),
@@ -771,9 +813,8 @@ function openRollForward() {
   wrap.append(h('div', { class: 'field' }, h('label', {}, 'Cycle start date (Monday)'), h('input', { class: 'inp text', type: 'date', id: 'rf-date', value: startDate })));
   wrap.append(h('div', { class: 'field' }, h('label', {}, 'Cycle length in weeks (including the deload)'), h('input', { class: 'inp text', type: 'number', inputmode: 'numeric', id: 'rf-weeks', value: weeks() })));
   wrap.append(h('div', { class: 'g-btns' }, h('button', { class: 'btn primary', onclick: () => {
-    const peak = {};
-    MAIN_LIFTS.forEach((m) => { const ex = exById(m.id); if (ex) peak[m.id] = loadFor(ex, weeks() - 1); });
-    S.history.push({ cycle: S.cycle, cycleStart: S.cycleStart, loads: Object.fromEntries(S.program.map((ex) => [ex.id, Array.from({ length: weeks() }, (_, i) => loadFor(ex, i + 1))])), peak });
+    archiveCycle();
+    S.weekOffset = 0; S.planned = [];
     S.program.forEach((ex) => {
       const v = num($(`#rf-${ex.id}`).value);
       if (byReps(ex)) { ex.repStart = Math.round(v); ex.reps = String(ex.repStart); } else ex.start = v;
@@ -792,7 +833,8 @@ function viewSettings() {
   v.append(h('div', { class: 'card' },
     h('div', { class: 'field' }, h('label', {}, `Cycle ${S.cycle} start date (Monday of Week 1)`), h('input', { class: 'inp text', type: 'date', value: S.cycleStart, onchange: (e) => { if (e.target.value) { S.cycleStart = e.target.value; save(); } } })),
     h('div', { class: 'field' }, h('label', {}, 'Cycle length in weeks (including the deload)'), h('input', { class: 'inp text', type: 'number', inputmode: 'numeric', value: weeks(), onchange: (e) => { S.cycleWeeks = clampWeeks(num(e.target.value)); ui.week = null; save(); render(); } }),
-      h('div', { class: 'small muted', style: 'margin-top:4px' }, `Deload week starts ${fmtDate(addDays(S.cycleStart, (weeks() - 1) * 7))}.`)),
+      h('div', { class: 'small muted', style: 'margin-top:4px' }, `Deload week starts ${fmtDate(addDays(S.cycleStart, (weeks() - 1) * 7))}.`,
+        (S.planned || []).map((p) => ` Next block starts ${fmtDate(p.cycleStart)}, with its deload ${fmtDate(addDays(p.cycleStart, (p.cycleWeeks - 1) * 7))}.`))),
     h('div', { class: 'field' }, h('label', {}, 'Week override (use if you miss a week)'),
       (() => { const s = h('select', { class: 'inp text', onchange: (e) => { S.weekOverride = e.target.value ? Number(e.target.value) : null; ui.week = null; save(); } },
         h('option', { value: '' }, 'Follow the calendar'), Array.from({ length: weeks() }, (_, i) => h('option', { value: i + 1 }, `Force week ${i + 1}`))); s.value = S.weekOverride || ''; return s; })()),
